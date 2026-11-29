@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -11,6 +12,8 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.speech.tts.TextToSpeech;
 import android.util.Base64;
+import android.view.Gravity;
+import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -18,7 +21,9 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
@@ -38,7 +43,10 @@ import java.util.Locale;
 import org.json.JSONObject;
 
 public class MainActivity extends AppCompatActivity {
+    private FrameLayout rootLayout;
     private WebView webView;
+    private LinearLayout rawBrowserContainer;
+    private WebView rawWebView;
     private ValueCallback<Uri[]> filePathCallback;
     private TextToSpeech tts;
     private static final int FILE_CHOOSER_REQ = 1001;
@@ -52,7 +60,85 @@ public class MainActivity extends AppCompatActivity {
         return bos.toByteArray();
     }
 
+    private void showRawBrowser(String targetUrl) {
+        if (rawBrowserContainer == null) {
+            rawBrowserContainer = new LinearLayout(this);
+            rawBrowserContainer.setOrientation(LinearLayout.VERTICAL);
+            rawBrowserContainer.setBackgroundColor(0xFF0B0F1A);
+
+            LinearLayout bar = new LinearLayout(this);
+            bar.setOrientation(LinearLayout.HORIZONTAL);
+            bar.setBackgroundColor(0xFF111827);
+            bar.setPadding(16, 12, 16, 12);
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+
+            Button btnClose = new Button(this);
+            btnClose.setText("← Quay lại");
+            btnClose.setTextColor(Color.WHITE);
+            btnClose.setBackgroundColor(0xFF334155);
+            btnClose.setPadding(24, 10, 24, 10);
+            btnClose.setOnClickListener(v -> rawBrowserContainer.setVisibility(View.GONE));
+
+            Button btnGrab = new Button(this);
+            btnGrab.setText("⚡ Bắt toàn bộ ảnh trang này");
+            btnGrab.setTextColor(0xFF020617);
+            btnGrab.setBackgroundColor(0xFF38BDF8);
+            btnGrab.setPadding(28, 10, 28, 10);
+            LinearLayout.LayoutParams grabLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            grabLp.setMargins(16, 0, 0, 0);
+            btnGrab.setLayoutParams(grabLp);
+            btnGrab.setOnClickListener(v -> grabImagesFromRawBrowser());
+
+            bar.addView(btnClose);
+            bar.addView(btnGrab);
+
+            rawWebView = new WebView(this);
+            WebSettings rs = rawWebView.getSettings();
+            rs.setJavaScriptEnabled(true);
+            rs.setDomStorageEnabled(true);
+            rs.setLoadsImagesAutomatically(true);
+            rs.setUserAgentString("Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36");
+            rawWebView.setWebViewClient(new WebViewClient());
+
+            rawBrowserContainer.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            rawBrowserContainer.addView(rawWebView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+            rootLayout.addView(rawBrowserContainer, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
+        rawBrowserContainer.setVisibility(View.VISIBLE);
+        rawWebView.loadUrl(targetUrl);
+        Toast.makeText(this, "Mở tới chương truyện rồi bấm '⚡ Bắt toàn bộ ảnh' ở thanh trên!", Toast.LENGTH_LONG).show();
+    }
+
+    private void grabImagesFromRawBrowser() {
+        if (rawWebView == null) return;
+        String js = "(function(){"
+                + "var out=[], seen={};"
+                + "var imgs=document.querySelectorAll('img');"
+                + "for(var i=0;i<imgs.length;i++){"
+                + "  var el=imgs[i];"
+                + "  var u=el.currentSrc||el.getAttribute('data-src')||el.getAttribute('data-original')||el.getAttribute('data-lazy-src')||el.src||'';"
+                + "  if(!u||u.indexOf('http')!==0||seen[u]) continue;"
+                + "  var w=el.naturalWidth||el.width||0; var h=el.naturalHeight||el.height||0;"
+                + "  if((w>=260 && h>=260) || h>=450){ seen[u]=1; out.push(u); }"
+                + "}"
+                + "return JSON.stringify({title: document.title||'Chương Raw', images: out});"
+                + "})()";
+        rawWebView.evaluateJavascript(js, value -> {
+            if (value == null || "null".equals(value)) {
+                Toast.makeText(MainActivity.this, "Chưa lấy được ảnh, hãy cuộn trang xuống rồi bấm lại!", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            rawBrowserContainer.setVisibility(View.GONE);
+            webView.evaluateJavascript("window.__onRawBrowserImagesGrabbed(" + value + ");", null);
+        });
+    }
+
     public class AndroidBridge {
+        @JavascriptInterface
+        public void openRawBrowser(String urlStr) {
+            runOnUiThread(() -> showRawBrowser(urlStr));
+        }
+
         @JavascriptInterface
         public String httpRequest(String method, String urlStr, String headersJson, String bodyStr) {
             HttpURLConnection conn = null;
@@ -62,7 +148,7 @@ public class MainActivity extends AppCompatActivity {
                 conn.setRequestMethod(method != null ? method : "GET");
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(45000);
-                conn.setRequestProperty("User-Agent", "VietTruyenAIPro/5.2 (Android)");
+                conn.setRequestProperty("User-Agent", "VietTruyenAIPro/6.0 (Android)");
                 if (headersJson != null && !headersJson.isEmpty()) {
                     JSONObject h = new JSONObject(headersJson);
                     Iterator<String> keys = h.keys();
@@ -89,10 +175,10 @@ public class MainActivity extends AppCompatActivity {
                 try {
                     JSONObject err = new JSONObject();
                     err.put("status", 500);
-                    err.put("body", "{\"error\":{\"message\":\"" + String.valueOf(e.getMessage()).replace("\"", "'") + "\"}}");
+                    err.put("body", "{"error":{"message":"" + String.valueOf(e.getMessage()).replace(""", "'") + ""}}");
                     return err.toString();
                 } catch (Exception ex) {
-                    return "{\"status\":500,\"body\":\"\"}";
+                    return "{"status":500,"body":""}";
                 }
             } finally {
                 if (conn != null) conn.disconnect();
@@ -108,7 +194,7 @@ public class MainActivity extends AppCompatActivity {
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(25000);
-                conn.setRequestProperty("User-Agent", "VietTruyenAIPro/5.2 (Android)");
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 Chrome/128.0.0.0 Mobile Safari/537.36");
                 int code = conn.getResponseCode();
                 if (code < 200 || code >= 300) return "";
                 String mime = conn.getContentType();
@@ -169,17 +255,16 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(0xFF07090F);
-
-
+        rootLayout = new FrameLayout(this);
+        rootLayout.setBackgroundColor(0xFF07090F);
 
         webView = new WebView(this);
         webView.setBackgroundColor(0xFF07090F);
-        root.addView(webView, new FrameLayout.LayoutParams(
+        rootLayout.addView(webView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
-        setContentView(root);
+        setContentView(rootLayout);
+
         try {
             WindowInsetsControllerCompat ctrl = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
             if (ctrl != null) {
@@ -188,7 +273,7 @@ public class MainActivity extends AppCompatActivity {
             }
         } catch (Exception ignored) {}
 
-        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout, (v, insets) -> {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return insets;
@@ -281,6 +366,11 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
+        if (rawBrowserContainer != null && rawBrowserContainer.getVisibility() == View.VISIBLE) {
+            if (rawWebView != null && rawWebView.canGoBack()) rawWebView.goBack();
+            else rawBrowserContainer.setVisibility(View.GONE);
+            return;
+        }
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
         } else {
