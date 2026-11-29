@@ -179,6 +179,10 @@ public class MainActivity extends AppCompatActivity {
                     inner.put("message", String.valueOf(e.getMessage()));
                     JSONObject wrap = new JSONObject();
                     wrap.put("error", inner);
+                    JSONObject inner = new JSONObject();
+                    inner.put("message", String.valueOf(e.getMessage()));
+                    JSONObject wrap = new JSONObject();
+                    wrap.put("error", inner);
                     err.put("body", wrap.toString());
                     return err.toString();
                 } catch (Exception ex) {
