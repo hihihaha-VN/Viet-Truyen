@@ -175,10 +175,14 @@ public class MainActivity extends AppCompatActivity {
                 try {
                     JSONObject err = new JSONObject();
                     err.put("status", 500);
-                    err.put("body", "{"error":{"message":"" + String.valueOf(e.getMessage()).replace(""", "'") + ""}}");
+                    JSONObject inner = new JSONObject();
+                    inner.put("message", String.valueOf(e.getMessage()));
+                    JSONObject wrap = new JSONObject();
+                    wrap.put("error", inner);
+                    err.put("body", wrap.toString());
                     return err.toString();
                 } catch (Exception ex) {
-                    return "{"status":500,"body":""}";
+                    return "{\"status\":500,\"body\":\"\"}";
                 }
             } finally {
                 if (conn != null) conn.disconnect();
