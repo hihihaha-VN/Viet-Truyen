@@ -172,11 +172,7 @@ public class MainActivity extends AppCompatActivity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF07090F);
 
-        WindowInsetsControllerCompat ctrl = WindowCompat.getInsetsController(getWindow(), root);
-        if (ctrl != null) {
-            ctrl.setAppearanceLightStatusBars(false);
-            ctrl.setAppearanceLightNavigationBars(false);
-        }
+
 
         webView = new WebView(this);
         webView.setBackgroundColor(0xFF07090F);
@@ -184,6 +180,13 @@ public class MainActivity extends AppCompatActivity {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
+        try {
+            WindowInsetsControllerCompat ctrl = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+            if (ctrl != null) {
+                ctrl.setAppearanceLightStatusBars(false);
+                ctrl.setAppearanceLightNavigationBars(false);
+            }
+        } catch (Exception ignored) {}
 
         ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
