@@ -9,25 +9,120 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.speech.tts.TextToSpeech;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Iterator;
+import java.util.Locale;
+import org.json.JSONObject;
 
 public class MainActivity extends AppCompatActivity {
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
+    private TextToSpeech tts;
     private static final int FILE_CHOOSER_REQ = 1001;
 
+    private byte[] readAllBytes(InputStream is) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = is.read(buf)) != -1) bos.write(buf, 0, n);
+        is.close();
+        return bos.toByteArray();
+    }
+
     public class AndroidBridge {
+        @JavascriptInterface
+        public String httpRequest(String method, String urlStr, String headersJson, String bodyStr) {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(urlStr);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod(method != null ? method : "GET");
+                conn.setConnectTimeout(20000);
+                conn.setReadTimeout(45000);
+                conn.setRequestProperty("User-Agent", "VietTruyenAIPro/5.2 (Android)");
+                if (headersJson != null && !headersJson.isEmpty()) {
+                    JSONObject h = new JSONObject(headersJson);
+                    Iterator<String> keys = h.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        conn.setRequestProperty(k, h.optString(k, ""));
+                    }
+                }
+                if (bodyStr != null && ("POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method))) {
+                    conn.setDoOutput(true);
+                    byte[] out = bodyStr.getBytes("UTF-8");
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(out);
+                    }
+                }
+                int code = conn.getResponseCode();
+                InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                String text = is != null ? new String(readAllBytes(is), "UTF-8") : "";
+                JSONObject res = new JSONObject();
+                res.put("status", code);
+                res.put("body", text);
+                return res.toString();
+            } catch (Exception e) {
+                try {
+                    JSONObject err = new JSONObject();
+                    err.put("status", 500);
+                    err.put("body", "{\"error\":{\"message\":\"" + String.valueOf(e.getMessage()).replace("\"", "'") + "\"}}");
+                    return err.toString();
+                } catch (Exception ex) {
+                    return "{\"status\":500,\"body\":\"\"}";
+                }
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+
+        @JavascriptInterface
+        public String httpGetBase64(String urlStr) {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(urlStr);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(25000);
+                conn.setRequestProperty("User-Agent", "VietTruyenAIPro/5.2 (Android)");
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) return "";
+                String mime = conn.getContentType();
+                if (mime == null || !mime.startsWith("image/")) mime = "image/jpeg";
+                if (mime.contains(";")) mime = mime.substring(0, mime.indexOf(";"));
+                byte[] bytes = readAllBytes(conn.getInputStream());
+                return "data:" + mime + ";base64," + Base64.encodeToString(bytes, Base64.NO_WRAP);
+            } catch (Exception e) {
+                return "";
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+
         @JavascriptInterface
         public void saveBase64File(String filename, String mimeType, String base64Data) {
             try {
@@ -57,14 +152,50 @@ public class MainActivity extends AppCompatActivity {
                 runOnUiThread(() -> Toast.makeText(MainActivity.this, "Lỗi lưu file: " + e.getMessage(), Toast.LENGTH_LONG).show());
             }
         }
+
+        @JavascriptInterface
+        public void speakVi(String text) {
+            if (tts != null && text != null) {
+                tts.speak(text, TextToSpeech.QUEUE_ADD, null, "vt_" + System.currentTimeMillis());
+            }
+        }
+
+        @JavascriptInterface
+        public void stopSpeak() {
+            if (tts != null) tts.stop();
+        }
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF07090F);
+
+        WindowInsetsControllerCompat ctrl = WindowCompat.getInsetsController(getWindow(), root);
+        if (ctrl != null) {
+            ctrl.setAppearanceLightStatusBars(false);
+            ctrl.setAppearanceLightNavigationBars(false);
+        }
+
         webView = new WebView(this);
         webView.setBackgroundColor(0xFF07090F);
-        setContentView(webView);
+        root.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
+
+        tts = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.SUCCESS) {
+                tts.setLanguage(new Locale("vi", "VN"));
+            }
+        });
 
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
@@ -80,7 +211,21 @@ public class MainActivity extends AppCompatActivity {
         s.setDisplayZoomControls(false);
 
         webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
-        webView.setWebViewClient(new WebViewClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String url = request.getUrl().toString();
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                        return true;
+                    } catch (Exception e) {
+                        return false;
+                    }
+                }
+                return false;
+            }
+        });
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
@@ -120,6 +265,15 @@ public class MainActivity extends AppCompatActivity {
             filePathCallback.onReceiveValue(results);
             filePathCallback = null;
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (tts != null) {
+            tts.stop();
+            tts.shutdown();
+        }
+        super.onDestroy();
     }
 
     @Override

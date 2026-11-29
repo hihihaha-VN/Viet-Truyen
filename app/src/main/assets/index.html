@@ -213,6 +213,32 @@
       display: flex !important;
     }
   </style>
+<script>
+if (window.AndroidBridge && typeof window.AndroidBridge.httpRequest === 'function') {
+  const _origFetch = window.fetch.bind(window);
+  window.fetch = async function (input, init) {
+    const u = typeof input === 'string' ? input : (input && input.url) || '';
+    const method = (init && init.method ? init.method : 'GET').toUpperCase();
+    if (u.startsWith('https://')) {
+      const isImg = /\.(jpe?g|png|webp|gif)(\?|$)/i.test(u) || u.includes('mangadex.network');
+      if (method === 'GET' && isImg && typeof window.AndroidBridge.httpGetBase64 === 'function') {
+        const dataUrl = window.AndroidBridge.httpGetBase64(u);
+        if (dataUrl) return _origFetch(dataUrl);
+      }
+      const headers = {};
+      if (init && init.headers) {
+        if (init.headers instanceof Headers) init.headers.forEach((v, k) => { headers[k] = v; });
+        else Object.assign(headers, init.headers);
+      }
+      const body = init && typeof init.body === 'string' ? init.body : null;
+      const raw = window.AndroidBridge.httpRequest(method, u, JSON.stringify(headers), body);
+      const parsed = JSON.parse(raw);
+      return new Response(parsed.body || '', { status: parsed.status || 500, headers: { 'Content-Type': 'application/json' } });
+    }
+    return _origFetch(input, init);
+  };
+}
+</script>
 </head>
 <body class="min-h-screen flex flex-col pb-24">
 
@@ -226,7 +252,7 @@
         <div class="min-w-0">
           <div class="flex items-center gap-1.5">
             <h1 class="text-sm sm:text-base font-black tracking-tight bg-gradient-to-r from-white via-sky-200 to-indigo-200 bg-clip-text text-transparent truncate">ViệtTruyện AI</h1>
-            <span class="px-1.5 py-0.5 rounded-md bg-gradient-to-r from-sky-500/25 to-fuchsia-500/25 border border-sky-400/35 text-[10px] font-extrabold text-sky-300">PRO v5.1</span>
+            <span class="hidden sm:inline-block px-1.5 py-0.5 rounded-md bg-gradient-to-r from-sky-500/25 to-fuchsia-500/25 border border-sky-400/35 text-[10px] font-extrabold text-sky-300">PRO v5.2</span>
           </div>
           <p id="headerSubtitle" class="text-[11px] text-slate-400 truncate">Dịch truyện full thể loại</p>
         </div>
